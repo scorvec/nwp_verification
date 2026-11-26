@@ -11,7 +11,7 @@ license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.24",
-    "pandas>=2.0",
+    "pandas>=3.0",  # GroupBy.mean(skipna=...) in the scores
     "xarray>=2024.1",
     "scipy>=1.10",
     "duckdb>=1.0",

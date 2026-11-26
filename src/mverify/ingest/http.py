@@ -66,13 +66,22 @@ def get(url: str, retries: int = 3, timeout: int = 120,
     raise RuntimeError("unreachable")
 
 
-def etag(url: str) -> str | None:
+def etag(url: str, retries: int = 3) -> str | None:
+    """The file's version (ETag, else Last-Modified), or None when it is missing or the server keeps
+    failing: the caller skips that file this time and a later run picks it up."""
     req = urllib.request.Request(url, method="HEAD")
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return r.headers.get("ETag", "").strip('"') or r.headers.get("Last-Modified")
-    except urllib.error.URLError:
-        return None
+    for attempt in range(retries + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.headers.get("ETag", "").strip('"') or r.headers.get("Last-Modified")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException):
+            pass  # a dropped connection (RemoteDisconnected) is no URLError and used to end the whole run
+        if attempt < retries:
+            time.sleep(2 ** attempt)
+    return None
 
 
 def cached(url: str, cache_dir: Path, opener: urllib.request.OpenerDirector | None = None) -> Path:

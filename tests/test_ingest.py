@@ -156,6 +156,37 @@ def test_downloads_retry_a_body_cut_off_mid_transfer(monkeypatch):
     assert H.get("https://example.invalid/f") == b"whole" and len(calls) == 2
 
 
+def test_version_checks_retry_a_dropped_connection_and_give_up_quietly(monkeypatch):
+    import http.client
+
+    from mverify.ingest import http as H
+
+    class Head:
+        def __init__(self):
+            self.headers = {"ETag": '"v1"'}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    calls = []
+
+    def urlopen(req, timeout, fail=2):
+        calls.append(req)
+        if len(calls) <= fail:
+            raise http.client.RemoteDisconnected("Remote end closed connection without response")
+        return Head()
+
+    monkeypatch.setattr(H.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(H.time, "sleep", lambda s: None)
+    assert H.etag("https://example.invalid/f") == "v1" and len(calls) == 3
+    calls.clear()
+    monkeypatch.setattr(H.urllib.request, "urlopen", lambda req, timeout: urlopen(req, timeout, fail=99))
+    assert H.etag("https://example.invalid/f") is None and len(calls) == 4
+
+
 def test_earthdata_login_follows_the_data_server_redirect(monkeypatch):
     import base64
     import email.message
