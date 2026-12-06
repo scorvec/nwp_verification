@@ -214,7 +214,7 @@ def test_earthdata_login_follows_the_data_server_redirect(monkeypatch):
                 headers["Set-Cookie"] = "session=1; Path=/"
             elif host == "data.example.gov":
                 code, headers["Location"] = 302, f"https://{H.EARTHDATA}/oauth/authorize?app=gesdisc"
-            elif auth == "Basic " + base64.b64encode(b"shawn:right").decode():
+            elif auth == "Basic " + base64.b64encode(b"tester:right").decode():
                 code, headers["Location"] = 302, "https://data.example.gov/login?code=abc"
             else:
                 code, headers["WWW-Authenticate"] = 401, 'Basic realm="Please enter your Earthdata Login"'
@@ -228,7 +228,7 @@ def test_earthdata_login_follows_the_data_server_redirect(monkeypatch):
         o.add_handler(Servers())
         return o
 
-    monkeypatch.setenv("EARTHDATA_USERNAME", "shawn")
+    monkeypatch.setenv("EARTHDATA_USERNAME", "tester")
     monkeypatch.setenv("EARTHDATA_PASSWORD", "right\n")  # pasted secrets end in a newline
     assert H.get("https://data.example.gov/f.nc4", opener=opener()) == b"precip"
     assert seen == [("data.example.gov", False), (H.EARTHDATA, True),  # no 401 round trip
