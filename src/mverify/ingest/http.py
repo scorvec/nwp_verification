@@ -42,8 +42,10 @@ def earthdata_opener() -> urllib.request.OpenerDirector:
                                        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
-def get(url: str, retries: int = 3, timeout: int = 120,
+def get(url: str, retries: int = 5, timeout: int = 120,
         opener: urllib.request.OpenerDirector | None = None) -> bytes:
+    """The body of ``url``; a failed try is repeated after 1, 2, 4 ... seconds, half a minute in all, which outlasts
+    a host that is briefly unreachable."""
     for attempt in range(retries + 1):
         try:
             with (opener.open(url, timeout=timeout) if opener else urllib.request.urlopen(url, timeout=timeout)) as r:
