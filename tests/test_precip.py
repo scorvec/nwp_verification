@@ -10,7 +10,7 @@ import xarray as xr
 from mverify.io.open import Field, Grid, open_forecast
 from mverify.precip import scores as P
 from mverify.precip.accum import Accumulations
-from mverify.precip.analyses import PRODUCTS, _finish
+from mverify.precip.analyses import PRODUCTS, _finish, read_stageiv
 from mverify.precip.regrid import Regridder
 from mverify.verify import verify
 
@@ -131,6 +131,27 @@ def test_analyses_round_trip_through_the_store_and_the_snapshot(filled_store, tm
     with ObsStore.snapshot(str(tmp_path / "snap")) as snap:
         assert snap.get_grid("stageiv", 24, valid).values[1, 0] == 3.0
         assert snap.get_grid("stageiv", 24, valid + pd.Timedelta("1D")) is None
+
+
+def test_stage_iv_file_is_read_in_mm_on_its_polar_grid(tmp_path):
+    valid = pd.Timestamp("2026-10-14 12:00")
+    crs = {"earth_radius": 6371200.0, "standard_parallel": 60.0, "straight_vertical_longitude_from_pole": -105.0}
+    ds = xr.Dataset(
+        {"crs": ((), 0, crs),
+         "observation": (("y", "x"), np.array([[0.0, 1.0], [-10000.0, -3.4028235e38]], "f4"), {"units": "Inches"})},
+        coords={"x": [-1902530.61, 0.0], "y": [-7617605.2, -7000000.0]},
+        attrs={"data_time": f"{valid:%Y%m%dT%H:%M:%S}"})
+    path = tmp_path / "stage4.nc"
+    ds.to_netcdf(path)
+    da = read_stageiv(path, valid)
+    # the grid's first point, 23.117N 119.023W in the analysis's own GRIB files
+    assert da.latitude.values[0, 0] == pytest.approx(23.117, abs=1e-3)
+    assert da.longitude.values[0, 0] == pytest.approx(-119.023, abs=1e-3)
+    assert da.longitude.values[0, 1] == pytest.approx(-105)
+    assert da.values[0].tolist() == pytest.approx([0.0, 25.4])
+    assert np.isnan(da.values[1]).all()
+    with pytest.raises(ValueError, match="expected"):
+        read_stageiv(path, valid + pd.Timedelta("1D"))
 
 
 def test_product_windows():

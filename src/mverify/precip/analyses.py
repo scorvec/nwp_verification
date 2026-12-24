@@ -8,7 +8,8 @@ database stores them unchanged on their native grids (``ObsStore.add_grid``).
 
   stageiv   NCEP Stage IV, CONUS, ~4.8 km polar stereographic (HRAP), 24 h ending
             12Z: radar + gauges, quality-controlled by the River Forecast Centers.
-            From the Iowa Environmental Mesonet archive (no login).
+            From the National Weather Service's daily files (water.noaa.gov, no login), which it makes again
+            for about a week as the centers' corrections come in.
   gpcp      GPCP V3.3 daily, global 0.5 deg, 24 h ending 00Z: satellite + gauge,
             IMERG Final-based within 60S-60N, from NASA GES DISC (Earthdata login).
             The same family as the V3.2 climatology of the scorvec.com rain bias
@@ -30,6 +31,8 @@ import pandas as pd
 import xarray as xr
 
 from mverify.ingest import http
+
+MM_PER_INCH = 25.4
 
 
 @dataclass(frozen=True)
@@ -62,15 +65,28 @@ def _finish(a: np.ndarray, lat, lon, product: str, valid: pd.Timestamp, hours: i
                                "accum_hours": hours})
 
 
+def polar_latlon(x: np.ndarray, y: np.ndarray, crs: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Latitude and longitude of the points of a north polar stereographic grid (projection coordinates ``x``, ``y`` in
+    metres, a sphere; ``crs``: its CF grid mapping attributes)."""
+    x, y = np.meshgrid(np.asarray(x, float), np.asarray(y, float))
+    scale = float(crs["earth_radius"]) * (1 + np.sin(np.deg2rad(float(crs["standard_parallel"]))))
+    lat = 90 - 2 * np.rad2deg(np.arctan2(np.hypot(x, y), scale))
+    lon = np.rad2deg(np.arctan2(x, -y)) + float(crs["straight_vertical_longitude_from_pole"])
+    return lat, ((lon + 180) % 360) - 180
+
+
 def read_stageiv(path: Path, valid: pd.Timestamp) -> xr.DataArray:
-    import cfgrib
-    (ds,) = cfgrib.open_datasets(str(path), backend_kwargs={"indexpath": ""})
-    tp = ds["tp"]
-    got = pd.Timestamp(ds["valid_time"].values)
-    if got != valid:
-        raise ValueError(f"{path.name}: valid {got}, expected {valid}")
-    return _finish(tp.values, ds["latitude"].values, ((ds["longitude"].values + 180) % 360) - 180,
-                   "stageiv", valid, 24, ("y", "x"))
+    """The NWS daily Stage IV file: ``observation`` (y, x) in inches for the 24 h ending at ``valid``, on the HRAP
+    grid; negative where the analysis has no data."""
+    with xr.open_dataset(path, decode_times=False, mask_and_scale=False) as ds:
+        got = pd.Timestamp(ds.attrs["data_time"])  # the variable ``time`` holds the date alone
+        if got != valid:
+            raise ValueError(f"{path.name}: valid {got}, expected {valid}")
+        if (units := str(ds["observation"].attrs["units"]).lower()) != "inches":
+            raise ValueError(f"{path.name}: precipitation in {units}, expected inches")
+        lat, lon = polar_latlon(ds["x"].values, ds["y"].values, ds["crs"].attrs)
+        a = np.asarray(ds["observation"].values, float) * MM_PER_INCH
+    return _finish(a, lat, lon, "stageiv", valid, 24, ("y", "x"))
 
 
 def read_gpcp(path: Path, valid: pd.Timestamp) -> xr.DataArray:
@@ -91,7 +107,7 @@ def read_imerg(path: Path, valid: pd.Timestamp) -> xr.DataArray:
 
 GES_DISC = "https://measures.gesdisc.eosdis.nasa.gov/data/GPCP/GPCPDAY.3.3"
 IMERG_LATE = "https://gpm1.gesdisc.eosdis.nasa.gov/data/GPM_L3/GPM_3IMERGDL.07"
-IEM = "https://mesonet.agron.iastate.edu/archive/data"
+NWS_STAGE4 = "https://water.noaa.gov/resources/downloads/precip/stageIV"
 
 
 def imerg_url(valid: pd.Timestamp) -> str:
@@ -108,7 +124,7 @@ def imerg_url(valid: pd.Timestamp) -> str:
 
 PRODUCTS: dict[str, Product] = {
     "stageiv": Product("stageiv", "Stage IV (CONUS)", 24, 12, ("conus",),
-                       lambda t: f"{IEM}/{t:%Y/%m/%d}/stage4/ST4.{t:%Y%m%d%H}.24h.grib", read_stageiv),
+                       lambda t: f"{NWS_STAGE4}/{t:%Y/%m/%d}/nws_precip_1day_{t:%Y%m%d}_conus.nc", read_stageiv),
     # The file for day D holds the 24 h ending D+1 00Z.
     "gpcp": Product("gpcp", "GPCP V3.3 daily", 24, 0, ("global", "nh", "tropics", "sh"),
                     lambda t: f"{GES_DISC}/{t - pd.Timedelta('1D'):%Y}/GPCPDAY_L3_{t - pd.Timedelta('1D'):%Y%m%d}_V3.3.nc4",

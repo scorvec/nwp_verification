@@ -288,7 +288,7 @@ same cells.
 
 | product | coverage | window | source |
 |---|---|---|---|
-| `stageiv` | CONUS, ~4.8 km polar stereographic | 24 h ending 12Z | NCEP Stage IV (radar + gauges, RFC quality control), Iowa Environmental Mesonet archive, no login |
+| `stageiv` | CONUS, ~4.8 km polar stereographic | 24 h ending 12Z | NCEP Stage IV (radar + gauges, RFC quality control), the National Weather Service's daily files (water.noaa.gov), no login |
 | `gpcp` | global, 0.5° | 24 h ending 00Z | GPCP V3.3 daily, NASA GES DISC, Earthdata login; the successor of the V3.2 climatology behind the scorvec.com rain bias correction; months behind real time |
 | `imerg_late` | global, 0.1° | 24 h ending 00Z | GPM IMERG Late daily V07, GES DISC, Earthdata login; about 14 h behind real time, the satellite estimate GPCP V3 is built on |
 
