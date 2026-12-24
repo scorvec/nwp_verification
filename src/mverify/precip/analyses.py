@@ -9,7 +9,7 @@ database stores them unchanged on their native grids (``ObsStore.add_grid``).
   stageiv   NCEP Stage IV, CONUS, ~4.8 km polar stereographic (HRAP), 24 h ending
             12Z: radar + gauges, quality-controlled by the River Forecast Centers.
             From the National Weather Service's daily files (water.noaa.gov, no login), which it makes again
-            for some days after as the centers' corrections come in.
+            for about a week as the centers' corrections come in.
   gpcp      GPCP V3.3 daily, global 0.5 deg, 24 h ending 00Z: satellite + gauge,
             IMERG Final-based within 60S-60N, from NASA GES DISC (Earthdata login).
             The same family as the V3.2 climatology of the scorvec.com rain bias
@@ -79,7 +79,7 @@ def read_stageiv(path: Path, valid: pd.Timestamp) -> xr.DataArray:
     """The NWS daily Stage IV file: ``observation`` (y, x) in inches for the 24 h ending at ``valid``, on the HRAP
     grid; negative where the analysis has no data."""
     with xr.open_dataset(path, decode_times=False, mask_and_scale=False) as ds:
-        got = pd.to_datetime(int(ds["time"].values), unit="s")
+        got = pd.Timestamp(ds.attrs["data_time"])  # the variable ``time`` holds the date alone
         if got != valid:
             raise ValueError(f"{path.name}: valid {got}, expected {valid}")
         if (units := str(ds["observation"].attrs["units"]).lower()) != "inches":

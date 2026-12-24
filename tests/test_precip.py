@@ -137,9 +137,10 @@ def test_stage_iv_file_is_read_in_mm_on_its_polar_grid(tmp_path):
     valid = pd.Timestamp("2026-10-14 12:00")
     crs = {"earth_radius": 6371200.0, "standard_parallel": 60.0, "straight_vertical_longitude_from_pole": -105.0}
     ds = xr.Dataset(
-        {"time": ((), int(valid.timestamp()), {"units": "seconds since 1970-01-01"}), "crs": ((), 0, crs),
+        {"crs": ((), 0, crs),
          "observation": (("y", "x"), np.array([[0.0, 1.0], [-10000.0, -3.4028235e38]], "f4"), {"units": "Inches"})},
-        coords={"x": [-1902530.61, 0.0], "y": [-7617605.2, -7000000.0]})
+        coords={"x": [-1902530.61, 0.0], "y": [-7617605.2, -7000000.0]},
+        attrs={"data_time": f"{valid:%Y%m%dT%H:%M:%S}"})
     path = tmp_path / "stage4.nc"
     ds.to_netcdf(path)
     da = read_stageiv(path, valid)
