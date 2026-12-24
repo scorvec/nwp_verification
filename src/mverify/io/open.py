@@ -441,8 +441,9 @@ def _iter_dataset(ds: xr.Dataset, path: Path, init_hint, fmt: str, static: dict)
             o = da
             for d in [d for d in o.dims if d not in (ydim, xdim)]:
                 o = o.isel({d: 0})
-            static.setdefault(grid.key, {})[vname] = V.to_canonical(
+            vals = V.to_canonical(
                 np.asarray(o.transpose(ydim, xdim).values, float), o.attrs.get("units"), V.CATALOG[vname])
+            static.setdefault(grid.key, {})[vname] = _terrain_m(vals, grid) if vname == "orog" else vals
             continue
         unit = da.attrs.get("units")
         stacked = mdim is not None and mdim in da.dims
@@ -467,6 +468,18 @@ def _iter_dataset(ds: xr.Dataset, path: Path, init_hint, fmt: str, static: dict)
                                     m.transpose(ydim, xdim), unit, source=f"{path.name}:{fmt}", _stack=(stack, k),
                                     accum=_accum(vname, m, lead)))
     return fields
+
+
+def _terrain_m(orog: np.ndarray, grid: Grid) -> np.ndarray:
+    """Model terrain in metres. ECCC's GEPS files give it in decametres under a label of metres: a whole globe
+    whose highest ground is under 1000 "m" (the Himalaya pass 5000 m on a 1 degree grid) can only be that.
+    A regional grid may well be that low, so it is left as it is, and so is a planet without mountains."""
+    lat, lon = np.asarray(grid.lat, float), np.asarray(grid.lon, float)
+    whole = np.ptp(lat) >= 170 and np.ptp(lon) >= 340
+    if whole and 100 < np.nanmax(orog) < 1000 and np.nanmin(orog) < 0.9 * np.nanmax(orog):
+        log.warning("the terrain's highest point is %.0f m: read as decametres", np.nanmax(orog))
+        return orog * 10.0
+    return orog
 
 
 def _scalar_member(da: xr.DataArray, mdim: str | None) -> int | None:

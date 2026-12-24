@@ -58,6 +58,23 @@ def test_pressure_levels_in_pa_and_embedded_level_names(tmp_path, init):
     assert fc["z500"].lead_h == 24
 
 
+@pytest.mark.parametrize(("lon1", "top", "read_as"), [(359.0, 586.0, 5860.0), (359.0, 5860.0, 5860.0),
+                                                     (60.0, 586.0, 586.0)])
+def test_terrain_in_decametres_labelled_metres(tmp_path, init, lon1, top, read_as):
+    """ECCC's GEPS terrain: decametres under a label of metres, told by the whole globe's highest ground. A regional
+    grid that low is left alone."""
+    lat, lon = np.linspace(90, -90, 19), np.linspace(0, lon1, 36)
+    orog = np.zeros((19, 36))
+    orog[6, 9] = top
+    ds = xr.Dataset({"t2m": (("time", "lat", "lon"), np.full((1, 19, 36), 285.0), {"units": "K"}),
+                     "orog": (("lat", "lon"), orog, {"units": "m"})},
+                    coords={"time": [init + pd.Timedelta("24h")], "lat": lat, "lon": lon},
+                    attrs={"init_time": str(init)})
+    p = tmp_path / "geps.nc"
+    ds.to_netcdf(p)
+    assert np.nanmax(open_forecast(p).fields[0].grid.orog) == pytest.approx(read_as)
+
+
 def test_curvilinear_grid_and_ensemble_members(tmp_path, init):
     y, x = np.meshgrid(np.arange(10), np.arange(12), indexing="ij")
     lat2, lon2 = 30 + y * 1.0 + 0.1 * x, -110 + x * 1.2
