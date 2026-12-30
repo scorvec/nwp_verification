@@ -420,8 +420,8 @@ def _iter_dataset(ds: xr.Dataset, path: Path, init_hint, fmt: str, static: dict)
         emb = None if levels is not None else _embedded_level(name)
         if emb:
             base, lev = emb
-            if f"{base}{int(lev)}" in V.CATALOG:
-                found.append((f"{base}{int(lev)}", da))
+            if (vname := V.upper_name(base, int(lev))) in V.CATALOG:
+                found.append((vname, da))
             continue
         canon = identify(name, da, levels is not None)
         if canon is None:
@@ -432,7 +432,7 @@ def _iter_dataset(ds: xr.Dataset, path: Path, init_hint, fmt: str, static: dict)
             continue
         for k, lev in enumerate(levels):
             lv = round(float(lev))
-            vname = f"{canon}{lv}"
+            vname = V.upper_name(canon, lv)
             if vname in V.CATALOG and abs(lev - lv) < 1e-6:
                 found.append((vname, da.isel({ldim_v: k}) if ldim_v else da))
     fields: list[Field] = []

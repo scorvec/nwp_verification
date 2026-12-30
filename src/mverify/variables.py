@@ -34,6 +34,9 @@ class Var:
 
 
 LEVELS = (1000, 925, 850, 700, 500, 400, 300, 250, 200, 150, 100)
+# Balloons' mandatory levels above those: scored only where asked for (soundings.mandatory_levels), since most models'
+# open data stop short of some of them.
+STRATOSPHERE_LEVELS = (70, 50, 30, 20, 10)
 # Radiosonde humidity is unreliable above about 300 hPa (slow, dry-biased sensors in the cold), so
 # specific humidity is verified only below it.
 HUMIDITY_LEVELS = (1000, 925, 850, 700, 500, 400, 300)
@@ -51,13 +54,27 @@ _SIGMA_O = {
     "v": (1.8, 1.8, 1.9, 2.0, 2.2, 2.4, 2.6, 2.6, 2.5, 2.4, 2.3),
     "q": (1.0, 0.9, 0.8, 0.6, 0.35, 0.2, 0.1),                              # g kg-1, HUMIDITY_LEVELS
 }
+_SIGMA_O_STRATOSPHERE = {
+    "z": (19.0, 21.0, 25.0, 29.0, 36.0),
+    "t": (1.3, 1.3, 1.4, 1.5, 1.7),
+    "u": (2.4, 2.4, 2.5, 2.7, 3.0),
+    "v": (2.4, 2.4, 2.5, 2.7, 3.0),
+}
 SIGMA_O_UPPER = {b: dict(zip(HUMIDITY_LEVELS if b == "q" else LEVELS, s)) for b, s in _SIGMA_O.items()}
+for _b, _s in _SIGMA_O_STRATOSPHERE.items():
+    SIGMA_O_UPPER[_b] |= dict(zip(STRATOSPHERE_LEVELS, _s))
+
+
+def upper_name(base: str, level: float) -> str:
+    """The name of a pressure-level variable: z500, and u10hPa above LEVELS, where u10 is the 10 m wind."""
+    return f"{base}{level:g}" + ("" if level in LEVELS else "hPa")
 
 
 def _upper(base: str, level: int, label: str, unit: str, grib: tuple[str, ...], std: tuple[str, ...],
            lo: float, hi: float) -> Var:
-    return Var(f"{base}{level}", f"{level} hPa {label}", unit, "upper", float(level), grib,
-               "isobaricInhPa", std, (f"{base}{level}", f"{base.upper()}{level}"), lo, hi,
+    name = upper_name(base, level)
+    return Var(name, f"{level} hPa {label}", unit, "upper", float(level), grib,
+               "isobaricInhPa", std, (name, name.upper()), lo, hi,
                SIGMA_O_UPPER[base][level])
 
 
@@ -129,13 +146,19 @@ UPPER = [
       # inside them are left to the hydrostatic check.
       for lv, lo, hi in [(1000, -700, 700), (925, 150, 1300), (850, 700, 1900), (700, 2150, 3500),
                          (500, 4400, 6200), (400, 6000, 8000), (300, 7600, 10000), (250, 8800, 11300),
-                         (200, 10000, 12800), (150, 12300, 14900), (100, 14800, 17300)]),
+                         (200, 10000, 12800), (150, 12300, 14900), (100, 14800, 17300),
+                         (70, 16500, 19800), (50, 18000, 22000), (30, 21000, 25300), (20, 23300, 28200),
+                         (10, 27000, 33200)]),
     *(_upper("t", lv, "temperature", "degC", ("t", "tmp"), ("air_temperature",), -100, 50)
-      for lv in LEVELS),
+      for lv in LEVELS + STRATOSPHERE_LEVELS),
     *(_upper("u", lv, "zonal wind", "m s-1", ("u", "ugrd"), ("eastward_wind",), -120, 120)
       for lv in LEVELS),
+    *(_upper("u", lv, "zonal wind", "m s-1", ("u", "ugrd"), ("eastward_wind",), -180, 180)
+      for lv in STRATOSPHERE_LEVELS),
     *(_upper("v", lv, "meridional wind", "m s-1", ("v", "vgrd"), ("northward_wind",), -120, 120)
       for lv in LEVELS),
+    *(_upper("v", lv, "meridional wind", "m s-1", ("v", "vgrd"), ("northward_wind",), -180, 180)
+      for lv in STRATOSPHERE_LEVELS),
     *(_upper("q", lv, "specific humidity", "g kg-1", ("q", "spfh"), ("specific_humidity",), 0, 40)
       for lv in HUMIDITY_LEVELS),
 ]

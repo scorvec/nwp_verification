@@ -40,7 +40,7 @@ result.scorecard()    # the JSON that --out writes
 | Truth | Variables | Scores |
 |---|---|---|
 | Surface stations (GHCNh) | 2 m temperature and dew point, station and sea-level pressure, 10 m wind, 24 h gauge precipitation | bias, MAE, RMSE, error SD, correlation; wind-speed distribution |
-| Radiosondes | height, temperature and wind at 1000–100 hPa, specific humidity at 1000–300 hPa | the same, plus vector wind RMSE |
+| Radiosondes | height, temperature and wind at 1000–100 hPa, specific humidity at 1000–300 hPa; 70–10 hPa on request (`mandatory_levels(levels=...)`) | the same, plus vector wind RMSE |
 | Ensembles | any of the above | fair CRPS, ensemble-mean RMSE, spread, spread/skill, paired tests between ensembles |
 | Precipitation analyses (Stage IV, GPCP) | 24 h precipitation | ETS, frequency bias, POD, FAR, FSS at 50–400 km, bias and RMSE maps |
 

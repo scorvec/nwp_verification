@@ -171,7 +171,7 @@ def run_sounding_levels(df: pd.DataFrame) -> pd.DataFrame:
     key = ["station_id", "valid_time"]
     bad: set[tuple] = set()
     for k, asc in df.groupby(key, sort=False):
-        bad |= {(*k, f"z{p}") for p in _hydrostatic_failures(asc)}
+        bad |= {(*k, V.upper_name("z", p)) for p in _hydrostatic_failures(asc)}
     if bad:
         m = pd.MultiIndex.from_frame(df[key + ["variable"]]).isin(list(bad))
         df.loc[m, "qc"] = df.loc[m, "qc"] | VERTICAL
@@ -180,14 +180,16 @@ def run_sounding_levels(df: pd.DataFrame) -> pd.DataFrame:
 
 def _hydrostatic_failures(asc: pd.DataFrame) -> list[int]:
     vals = asc.set_index("variable")["value"]
-    levels = sorted((int(v[1:]) for v in vals.index if v[0] == "z" and f"t{v[1:]}" in vals.index), reverse=True)
+    at = {int(v[1:].removesuffix("hPa")): v[1:] for v in vals.index if v[0] == "z" and f"t{v[1:]}" in vals.index}
+    levels = sorted(at, reverse=True)
     if len(levels) < 2:
         return []
     fails = []
     for p1, p2 in pairwise(levels):
-        tm = (vals[f"t{p1}"] + vals[f"t{p2}"]) / 2 + 273.15
+        a, b = at[p1], at[p2]
+        tm = (vals[f"t{a}"] + vals[f"t{b}"]) / 2 + 273.15
         hyps = 287.05 * tm / V.G0 * np.log(p1 / p2)
-        fails.append(abs((vals[f"z{p2}"] - vals[f"z{p1}"]) - hyps) > 0.02 * hyps + 15.0)
+        fails.append(abs((vals[f"z{b}"] - vals[f"z{a}"]) - hyps) > 0.02 * hyps + 15.0)
     n = len(levels)
     layers_of = [[j for j in (i - 1, i) if 0 <= j < n - 1] for i in range(n)]  # layer j spans levels j, j+1
     flagged = [bool(ls) and all(fails[j] for j in ls) for ls in layers_of]

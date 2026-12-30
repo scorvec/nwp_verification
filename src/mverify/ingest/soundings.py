@@ -129,8 +129,9 @@ def trajectory(prof: pd.DataFrame, t: np.ndarray, u: np.ndarray, v: np.ndarray,
 
 
 def mandatory_levels(prof: pd.DataFrame, hour: pd.Timestamp | None = None,
-                     lat0: float | None = None, lon0: float | None = None) -> pd.DataFrame:
-    """One ascent at the mandatory levels: index ``variable`` (z500, t850, u250, q700 ...), columns
+                     lat0: float | None = None, lon0: float | None = None,
+                     levels: tuple[int, ...] = V.LEVELS) -> pd.DataFrame:
+    """One ascent at the mandatory levels ``levels`` (V.STRATOSPHERE_LEVELS for those above 100 hPa): index ``variable`` (z500, t850, u250, q700 ...), columns
     ``value`` (canonical unit) and, where the flight could be reconstructed, ``dt_min``, ``lat``, ``lon``.
 
     ``prof`` has the mirror's column names or the short ones they map to (``COLS``)."""
@@ -149,7 +150,8 @@ def mandatory_levels(prof: pd.DataFrame, hour: pd.Timestamp | None = None,
     t = flight_time(prof, hour) if len(p) else None
     path = trajectory(prof, t, u, v, lat0, lon0) if t is not None and lat0 is not None else None
     rows = []
-    for lev in V.LEVELS:
+    for lev in levels:
+        thin = min(1.0, lev / 100)  # a gap in hPa spans ever more kilometres above 100 hPa
         where = {"dt_min": np.nan, "lat": np.nan, "lon": np.nan}
         if t is not None and len(p) and p[-1] <= lev <= p[0]:
             lp = np.log(p[::-1])  # ascending, as np.interp needs
@@ -163,9 +165,9 @@ def mandatory_levels(prof: pd.DataFrame, hour: pd.Timestamp | None = None,
         for var, (x, gap) in series.items():
             if var == "q" and lev not in V.HUMIDITY_LEVELS:
                 continue
-            val = _at_level(p, x, lev, gap)
+            val = _at_level(p, x, lev, gap * thin)
             if val is not None:
-                rows.append({"variable": f"{var}{lev}", "value": val, **where})
+                rows.append({"variable": V.upper_name(var, lev), "value": val, **where})
     out = pd.DataFrame(rows, columns=["variable", "value", "dt_min", "lat", "lon"]).set_index("variable")
     out["dt_min"] = out["dt_min"].round().clip(-MAX_DT_MIN, MAX_DT_MIN)
     return out

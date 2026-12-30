@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from mverify import variables as V
 from mverify.db import qc
 from mverify.ingest import ghcnh, soundings
 
@@ -77,6 +78,19 @@ def test_sounding_mandatory_levels():
     assert lev["t850"] == pytest.approx(9 + w * (3 - 9))
     assert "u850" not in lev  # 50 hPa between wind levels is too far to interpolate
     assert "z700" not in lev  # 300 hPa gap
+
+
+def test_sounding_stratosphere_levels_are_asked_for():
+    p = np.array([100, 70, 50, 32, 28, 22, 12, 8], float)
+    prof = pd.DataFrame({"pressure_hPa": p, "geopotential height_m": 16000 + 7000 * np.log(100 / p),
+                         "temperature_C": -60.0, "wind direction_degree": 270.0, "wind speed_m/s": 40.0})
+    assert set(soundings.mandatory_levels(prof).index) == {"z100", "t100", "u100", "v100"}
+    lev = soundings.mandatory_levels(prof, levels=V.STRATOSPHERE_LEVELS)["value"]
+    assert lev["z70hPa"] == pytest.approx(16000 + 7000 * np.log(100 / 70)) and lev["u50hPa"] == pytest.approx(40)
+    assert lev["z30hPa"] == pytest.approx(16000 + 7000 * np.log(100 / 30))  # 4 hPa between its neighbours
+    assert "t20hPa" in lev and "u20hPa" not in lev  # 10 hPa: within 12 for the temperature, not within 5 for the wind
+    assert "z10hPa" in lev and "u10hPa" not in lev  # 4 hPa: within 6, not within 2.5
+    assert all(V.CATALOG[v].lo <= x <= V.CATALOG[v].hi for v, x in lev.items())
 
 
 def test_sounding_positions_must_agree_with_the_wmo_list():
