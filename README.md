@@ -49,6 +49,45 @@ How they were chosen, and the list: [lite.py](src/mverify/lite.py), [lite_statio
 Whatever you add with the commands below stays yours: pulling again renews the lite rows and never replaces an
 observation you ingested yourself. `mverify db lite --since DATE` builds the same database from NOAA's archives.
 
+### Query it with SQL
+
+The database is one [DuckDB](https://duckdb.org) file, `~/.cache/mverify/obs.duckdb` unless `$MVERIFY_DB` says otherwise. For
+SQL alone you need neither mverify nor the command above: download
+[lite.duckdb](https://github.com/scorvec/nwp_verification/releases/download/lite/lite.duckdb), the last two months, and open
+it with `duckdb lite.duckdb`, or from Python, R or any other language DuckDB has a client for.
+
+| Table | One row per | Columns |
+|---|---|---|
+| `obs` | station, hour (UTC) and variable | `station_id`, `valid_time`, `variable`, `value`, `qc` (0 = passed every check), `lat` and `lon` of a drifting balloon, `source` |
+| `stations` | station | `station_id`, `network` (`GHCNH` surface, `RAOB` radiosonde), `name`, `lat`, `lon`, `elev_m`, `wmo_id`, `icao`, `country` |
+| `variables` | variable | `name` (`t2m`, `msl`, `z500` ...), `label`, `unit`, `lo` and `hi` limits |
+| `qc_flags` | quality check | `bit`, `name`, `description` |
+
+```sql
+-- the coldest stations of December
+SELECT s.name, s.country, min(o.value) AS lowest
+FROM obs o JOIN stations s USING (station_id)
+WHERE o.variable = 't2m' AND o.qc = 0 AND o.valid_time >= '2026-12-01'
+GROUP BY ALL ORDER BY lowest LIMIT 10;
+
+-- an airport hour by hour, one column a variable
+PIVOT (SELECT valid_time, variable, value FROM obs JOIN stations USING (station_id)
+       WHERE icao = 'KMIA' AND variable IN ('t2m', 'td2m', 'ws10') AND qc = 0)
+ON variable USING first(value) ORDER BY valid_time;
+
+-- the temperature profile over a radiosonde site
+SELECT v.level_hpa, o.value, v.unit
+FROM obs o JOIN variables v ON v.name = o.variable
+WHERE o.station_id = 'RAOB:72451' AND o.valid_time = '2026-12-15 00:00' AND o.variable LIKE 't%' AND v.kind = 'upper'
+ORDER BY v.level_hpa DESC;
+
+-- nothing downloaded: DuckDB reads what it needs of a month from the web
+SELECT station_id, max(value) FROM 'https://github.com/scorvec/nwp_verification/releases/download/lite/obs-2026-12.parquet'
+WHERE variable = 'ws10' GROUP BY ALL ORDER BY 2 DESC LIMIT 10;
+```
+
+### Credit
+
 The observations are NOAA's: cite GHCNh (NCEI, Global Historical Climatology Network hourly) and IGRA2
 ([doi:10.7289/V5X63K0Q](https://doi.org/10.7289/V5X63K0Q)).
 

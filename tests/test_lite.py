@@ -2,7 +2,9 @@ import json
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
+import duckdb
 import numpy as np
 import pandas as pd
 import pytest
@@ -23,6 +25,19 @@ def released(store, stations, tmp_path):
     store.upsert_obs(obs())
     store.upsert_obs(obs(ids=("GHCNH:C",), value=40.0, qc=4))
     return tmp_path / "out", lite.release(store, tmp_path / "out")
+
+
+def test_the_released_database_answers_sql_and_the_readmes_queries_run(released):
+    out, _ = released
+    with duckdb.connect(str(out / lite.DATABASE), read_only=True) as con:
+        assert con.execute("SELECT count(*), max(qc) FROM obs JOIN stations USING (station_id)").fetchone() == (4, 0)
+        readme = (Path(__file__).parents[1] / "README.md").read_text()
+        queries = readme.split("```sql\n")[1].split("```")[0].split(";\n")
+        assert len(queries) == 5
+        for q in queries[:-1]:
+            con.execute(q.replace(lite.ROOT, str(out)).replace("obs-2026-12", "obs-2026-11"))
+    with ObsStore.open(out / lite.DATABASE, read_only=True) as s:
+        assert len(s.fetch_obs(["t2m"], "2026-10-01", "2026-12-01")) == 4
 
 
 def values(store):
@@ -152,4 +167,5 @@ def test_the_packaged_list():
     assert s["network"].value_counts()["GHCNH"] > 500
     assert s["network"].value_counts()["RAOB"] > 250
     assert s["lat"].between(-90, 90).all()
+    assert {"GHCNH:USW00012839", "RAOB:72451"} <= set(s["station_id"])  # the README's examples: KMIA, Dodge City
     assert (s.loc[s["network"] == "GHCNH", "complete"] > 0.75).all()

@@ -47,3 +47,4 @@ jobs:
           # the index last: until it is there, a pull refuses the new files instead of mixing them with the old
           gh release upload lite out/*.parquet --clobber
           gh release upload lite out/index.json --clobber
+          gh release upload lite out/lite.duckdb --clobber

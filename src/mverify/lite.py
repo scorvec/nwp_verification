@@ -19,7 +19,8 @@ rank stations: choosing those a model agrees with would flatter every model scor
 **How it travels.** ``release`` writes one Parquet file a month, the stations and an index with each file's SHA-256;
 ``pull`` reads the index and adds the months asked for to a database. Only values that passed every check are in them.
 Their ``source`` starts with ``lite:``, so a later version of a month replaces the earlier one, and an observation the
-user ingested directly is never touched. ``build`` makes the same rows from NOAA's archives.
+user ingested directly is never touched. ``build`` makes the same rows from NOAA's archives. The months written last are
+also there as one DuckDB file, for use with SQL alone.
 """
 
 from __future__ import annotations
@@ -42,6 +43,8 @@ from mverify.ingest import http
 ROOT = "https://github.com/scorvec/nwp_verification/releases/download/lite"
 FORMAT = 1
 TAG = "lite:"
+DATABASE = "lite.duckdb"
+READABLE_FROM = "v1.0.0"  # the oldest DuckDB that opens the published file
 
 CELL = 2.0  # degrees of latitude; boxes are as wide in km
 COMPLETE, ASCENTS = 0.90, 0.80
@@ -185,7 +188,18 @@ def release(store: ObsStore, out: str | Path, earlier: dict | None = None, least
                           "bytes": path.stat().st_size, "sha256": _sha(path)},
              "files": dict(sorted(files.items()))}
     (out / "index.json").write_text(json.dumps(index, indent=1) + "\n")
+    _database(out, months[0], months[-1])
     return index
+
+
+def _database(out: Path, first: str, last: str) -> None:
+    """The released months from ``first`` to ``last`` as one database, an mverify database like any other."""
+    path = out / DATABASE
+    path.unlink(missing_ok=True)
+    duckdb.connect(str(path), config={"storage_compatibility_version": READABLE_FROM}).close()
+    with ObsStore.open(path) as s:
+        pull(s, since=first, until=last, root=str(out), progress=lambda _: None)
+        s.con.execute("CHECKPOINT")
 
 
 # --------------------------------------------------------------------------- fetching it
