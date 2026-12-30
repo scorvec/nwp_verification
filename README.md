@@ -49,6 +49,21 @@ differences are significant. `--grid DEG` first averages every model onto one re
 a version that allows for observation error (`rmse_oc`, `crps_oe`, `ssr_oe`). How stations and model grid points
 are made comparable: [DESIGN.md](DESIGN.md#making-observations-and-the-model-comparable).
 
+## Building blocks
+
+```python
+from mverify import present_weather as pw
+from mverify.area import area_mean
+
+# Balloons and stations crowd a few countries: let each 10 degree cell weigh its area, shared among what is in it
+bias = area_mean(forecast - observed, lat, lon)
+rmse = area_mean((forecast - observed) ** 2, lat, lon) ** 0.5
+
+# What was falling at the hour, from the METAR and SPECI reports around it and their remarks
+reports = [pw.read(time, weather, raw, kelvin) for time, weather, raw, kelvin in station]
+kind, kelvin, told_by = pw.falling(reports, hour)  # pw.SNOW, 271.2, "remarks"
+```
+
 ## Commands
 
 ```
