@@ -100,6 +100,20 @@ def cmd_db(a) -> int:
     with ObsStore.open(a.db) as s:
         if a.db_cmd == "init":
             print(f"database ready: {s.con.execute('PRAGMA database_list').fetchall()[0][2]}")
+        elif a.db_cmd == "pull":
+            from mverify import lite
+            n = lite.pull(s, since=a.since, until=a.until, bbox=_bbox(a.bbox), root=a.root or lite.ROOT)
+            print(f"{n:,} observations added")
+        elif a.db_cmd == "lite":
+            from mverify import lite
+            print(f"{lite.build(s, a.since, a.until, workers=a.workers)} rows written")
+        elif a.db_cmd == "release":
+            import json
+
+            from mverify import lite
+            earlier = json.loads(a.earlier.read_text()) if a.earlier else None
+            got = lite.release(s, a.out, earlier, a.least)
+            print(f"{len(got['files'])} month(s) listed -> {a.out}")
         elif a.db_cmd == "ghcnh":
             from mverify.ingest import ghcnh
             n = ghcnh.ingest(s, a.year, bbox=_bbox(a.bbox), ids=a.id, max_stations=a.max_stations,
@@ -175,6 +189,19 @@ def main(argv: list[str] | None = None) -> int:
     dsub = p.add_subparsers(dest="db_cmd", required=True)
     dsub.add_parser("init", help="create an empty database")
     dsub.add_parser("status", help="rows, stations and time span per network and variable, and QC rates")
+    pl = dsub.add_parser("pull", help="download the lite database: the best observed stations and radiosondes")
+    pl.add_argument("--since", help="first day; whole months are fetched (default: everything published)")
+    pl.add_argument("--until", help="last day")
+    pl.add_argument("--bbox", help="lon_min,lat_min,lon_max,lat_max or a region name")
+    pl.add_argument("--root", help="another place that holds the released files (directory or URL)")
+    li = dsub.add_parser("lite", help="build the lite database from NOAA's archives instead of downloading it")
+    li.add_argument("--since", required=True)
+    li.add_argument("--until", help="default now")
+    li.add_argument("--workers", type=int, default=8)
+    rl = dsub.add_parser("release", help="write the monthly files and index that `pull` reads")
+    rl.add_argument("out")
+    rl.add_argument("--earlier", type=Path, metavar="INDEX", help="the published index.json, whose other months stay")
+    rl.add_argument("--least", type=int, default=0, metavar="N", help="leave out a month with fewer stations")
     g = dsub.add_parser("ghcnh", help="ingest GHCNh hourly surface observations")
     g.add_argument("--year", type=int, nargs="+", required=True)
     g.add_argument("--bbox", help="lon_min,lat_min,lon_max,lat_max or a region name")

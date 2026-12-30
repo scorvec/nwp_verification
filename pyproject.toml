@@ -5,10 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mverify"
 version = "0.1.0.dev0"
-description = "Verify weather model output of any format against a ready-made database of cleaned observations"
+description = "Verify weather model output of any format against quality-controlled observations"
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.24",
     "pandas>=3.0",  # GroupBy.mean(skipna=...) in the scores
@@ -35,7 +35,7 @@ mverify = "mverify.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-mverify = ["db/*.sql"]
+mverify = ["db/*.sql", "db/*.csv"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

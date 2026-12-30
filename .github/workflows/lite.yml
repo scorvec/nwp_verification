@@ -1,0 +1,49 @@
+name: lite database
+# Renews the monthly files of the lite database (release "lite", read by `mverify db pull`): the months since the start
+# of the last one, or since a given day, built anew from NOAA's archives.
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "First day (default: the first of last month)"
+        default: ""
+      until:
+        description: "Last day (default: now)"
+        default: ""
+  schedule:
+    - cron: "40 13 * * *"
+concurrency: lite
+permissions:
+  contents: write
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      MVERIFY_DB: ${{ github.workspace }}/.obs/obs.duckdb
+      SINCE: ${{ inputs.since }}
+      UNTIL: ${{ inputs.until }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install .
+      - name: Build from the archives
+        run: |
+          since="${SINCE:-$(date -u -d "$(date -u +%Y-%m-01) -1 month" +%F)}"
+          mverify db lite --since "$since" ${UNTIL:+--until "$UNTIL"}
+          mverify db status
+      - name: Publish
+        run: |
+          gh release view lite > /dev/null 2>&1 || gh release create lite --latest=false \
+            --title "Lite observation database" --notes "Monthly files read by \`mverify db pull\`; see the README."
+          if gh release view lite --json assets --jq '.assets[].name' | grep -qx index.json; then
+            gh release download lite -p index.json -D published
+          fi
+          mverify db release out --least 1000 $([ -f published/index.json ] && echo --earlier published/index.json)
+          # the index last: until it is there, a pull refuses the new files instead of mixing them with the old
+          gh release upload lite out/*.parquet --clobber
+          gh release upload lite out/index.json --clobber

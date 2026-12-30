@@ -141,6 +141,13 @@ levels. The snapshot belongs on an object store with a CDN (the S3-compatible st
 `frames.scorvec.com` already exists) or as GitHub Release assets per year; the repository itself
 holds code only.
 
+### The lite database
+
+`mverify.lite` publishes a small, choice part of all this as release assets: one Parquet file a month for 934 surface
+stations and 433 radiosonde sites, with an index of SHA-256 sums. Release assets rather than the partitioned
+snapshot, because a plain web address cannot be listed, which a query over `obs/*/*/*` needs. The nightly workflow
+(`lite.yml`) builds the last two months from the archives, audits them and renews those files; it keeps no state.
+
 ### Keeping it current
 
 A scheduled GitHub Actions workflow in the package repository:

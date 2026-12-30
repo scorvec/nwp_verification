@@ -15,7 +15,10 @@ pip install "mverify[all] @ git+https://github.com/scorvec/nwp_verification"
 ## Use
 
 ```bash
-# 1. Build the observation database once (default $MVERIFY_DB, else ~/.cache/mverify/obs.duckdb)
+# 1. Get observations once (into $MVERIFY_DB, else ~/.cache/mverify/obs.duckdb): the lite database
+mverify db pull --since 2026-12-01
+
+#    and add more if you wish
 mverify db ghcnh --year 2026 --bbox conus      # surface stations (GHCNh)
 mverify db soundings                           # recent radiosondes
 mverify db precip --start 2026-10-01           # Stage IV and GPCP analyses (GPCP needs EARTHDATA_USERNAME/PASSWORD)
@@ -34,6 +37,20 @@ result = verify({"GFS": ["gfs/*.grib2"]}, regions=["conus"])
 result.table          # one row per model x network x variable x region x lead
 result.scorecard()    # the JSON that --out writes
 ```
+
+## The lite database
+
+`mverify db pull` downloads the best observed places of the world: 934 surface stations and 433 radiosonde sites,
+chosen from about 9,600 and 780. Each surface station gave clean temperature, dew point and wind at 90 % of the hours in at
+least nine of eleven sample periods of a year, has no gross error, and is the best of its 2 degree box, so the
+crowded networks of Europe and North America do not swamp the rest. Only values that passed every check are in it.
+How they were chosen, and the list: [lite.py](src/mverify/lite.py), [lite_stations.csv](src/mverify/db/lite_stations.csv).
+
+Whatever you add with the commands below stays yours: pulling again renews the lite rows and never replaces an
+observation you ingested yourself. `mverify db lite --since DATE` builds the same database from NOAA's archives.
+
+The observations are NOAA's: cite GHCNh (NCEI, Global Historical Climatology Network hourly) and IGRA2
+([doi:10.7289/V5X63K0Q](https://doi.org/10.7289/V5X63K0Q)).
 
 ## What it scores
 
@@ -71,6 +88,9 @@ mverify inspect FILES...                 variables, inits, leads, grid and membe
 mverify score [NAME=]FILES... [options]  verify; --out scorecard JSON, --pairs matched pairs (Parquet),
                                          --snapshot DIR_OR_URL to read a published snapshot instead of --db
 mverify db init | status                 create or upgrade a database; rows, stations, time span, QC rates
+mverify db pull [--since D] [--bbox B]   download the lite database, or the new months of it
+mverify db lite --since DATE             build the lite database from NOAA's archives
+mverify db release DIR                   write a database as the monthly files that pull reads
 mverify db ghcnh --year Y [--bbox B]     surface observations (--since/--until limit the window)
 mverify db soundings                     recent radiosonde levels from the scorvec.com mirror
 mverify db igra --since DATE             radiosondes from IGRA2 (--archive por for the whole record)
