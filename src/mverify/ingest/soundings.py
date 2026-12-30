@@ -131,10 +131,11 @@ def trajectory(prof: pd.DataFrame, t: np.ndarray, u: np.ndarray, v: np.ndarray,
 def mandatory_levels(prof: pd.DataFrame, hour: pd.Timestamp | None = None,
                      lat0: float | None = None, lon0: float | None = None,
                      levels: tuple[int, ...] = V.LEVELS) -> pd.DataFrame:
-    """One ascent at the mandatory levels ``levels`` (V.STRATOSPHERE_LEVELS for those above 100 hPa): index ``variable`` (z500, t850, u250, q700 ...), columns
-    ``value`` (canonical unit) and, where the flight could be reconstructed, ``dt_min``, ``lat``, ``lon``.
+    """One ascent at the mandatory levels ``levels`` (V.STRATOSPHERE_LEVELS for those above 100 hPa).
 
-    ``prof`` has the mirror's column names or the short ones they map to (``COLS``)."""
+    The index is ``variable`` (z500, t850, u250, q700, z10hPa ...), the columns ``value`` (canonical unit) and, where the
+    flight could be reconstructed, ``dt_min``, ``lat``, ``lon``. ``prof`` has the mirror's column names or the short ones
+    they map to (``COLS``)."""
     prof = prof.rename(columns=COLS).reindex(columns=list(COLS.values()))
     for c in NUMERIC:
         prof[c] = pd.to_numeric(prof[c], errors="coerce")
