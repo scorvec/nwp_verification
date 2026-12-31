@@ -17,7 +17,12 @@ The models only throw out what is broken (a station 60 K off, a barometer reduce
 rank stations: choosing those a model agrees with would flatter every model scored on them.
 
 **How it travels.** ``release`` writes one Parquet file a month, the stations and an index with each file's SHA-256;
-``pull`` reads the index and adds the months asked for to a database. Only values that passed every check are in them.
+``pull`` reads the index and adds the months asked for to a database. Only values that passed every check are in them,
+less those that stand alone: further than LONE from both the report before and the one after, each within LONE_HOURS, on
+the same side of them (a wrong digit, knots read as m/s). A real squall between two calm hours can go with them.
+Pressures further than FAR from the station's median of the month go too, or with fewer than FEW to judge by, and a station's pressures of a month
+altogether where ERRATIC of the steps between reports, and JUMPS of them at least, exceed LONE: some stations'
+pressure is noise.
 Their ``source`` starts with ``lite:``, so a later version of a month replaces the earlier one, and an observation the
 user ingested directly is never touched. ``build`` makes the same rows from NOAA's archives. The months written last are
 also there as one DuckDB file, for use with SQL alone.
@@ -53,6 +58,11 @@ SURFACE = ("t2m", "td2m", "ws10")
 UPPER = tuple(f"{v}{p}" for v in "ztuv" for p in (850, 500, 250, 100))
 GROSS = {"t2m": 4.0, "td2m": 5.0, "ws10": 4.0, "msl": 2.5, "z500": 20.0, "z100": 50.0, "t500": 1.5, "t100": 2.5}
 WORST = 2.5
+LONE = {"t2m": 12.0, "td2m": 15.0, "msl": 8.0, "sp": 8.0, "ws10": 15.0}
+LONE_HOURS = 3
+PRESSURE, FAR = ("msl", "sp"), 90.0  # hPa
+ERRATIC, JUMPS, FEW = 0.02, 5, 5
+WIND = ("u10", "v10", "ws10")  # one report: they go together
 
 
 # --------------------------------------------------------------------------- choosing the stations
@@ -161,8 +171,10 @@ def release(store: ObsStore, out: str | Path, earlier: dict | None = None, least
     out.mkdir(parents=True, exist_ok=True)
     if any(bad := {k: v for k, v in store.check_integrity().items() if v and k != "stations_without_obs"}):
         raise ValidationError(f"the database fails its integrity audit: {bad}")
+    _find_lone(store)
     months = [r[0] for r in store.con.execute(
-        "SELECT strftime(valid_time, '%Y-%m') AS month FROM obs WHERE qc = 0 GROUP BY 1 "
+        "SELECT strftime(valid_time, '%Y-%m') AS month FROM obs ANTI JOIN _lone USING (station_id, valid_time, variable) "
+        "WHERE qc = 0 GROUP BY 1 "
         "HAVING count(DISTINCT station_id) >= ? ORDER BY 1", [least]).fetchall()]
     if not months:
         raise ValidationError(f"no month has clean observations from {least} stations")
@@ -174,7 +186,8 @@ def release(store: ObsStore, out: str | Path, earlier: dict | None = None, least
         cols = ", ".join(f"round({c}, {rounded[c]}) AS {c}" if c in rounded else c for c in OBS_COLUMNS[:-1])
         store.con.execute(
             f"COPY (SELECT {cols}, CASE WHEN starts_with(source, {_lit(TAG)}) THEN source ELSE {_lit(TAG)} || source "
-            f"END AS source FROM obs WHERE qc = 0 AND strftime(valid_time, '%Y-%m') = {_lit(month)} "
+            f"END AS source FROM obs o ANTI JOIN _lone USING (station_id, valid_time, variable) "
+            f"WHERE qc = 0 AND strftime(valid_time, '%Y-%m') = {_lit(month)} "
             f"ORDER BY variable, station_id, valid_time) TO {_lit(path)} (FORMAT parquet, COMPRESSION zstd)")
         rows, first, last = store.con.execute(
             f"SELECT count(*), min(valid_time), max(valid_time) FROM read_parquet({_lit(path)})").fetchone()
@@ -190,6 +203,28 @@ def release(store: ObsStore, out: str | Path, earlier: dict | None = None, least
     (out / "index.json").write_text(json.dumps(index, indent=1) + "\n")
     _database(out, months[0], months[-1])
     return index
+
+
+def _find_lone(store: ObsStore) -> None:
+    """The clean surface values the lite database leaves out (LONE, FAR, ERRATIC), as the temporary table _lone."""
+    limits = " ".join(f"WHEN {_lit(v)} THEN {x}" for v, x in LONE.items())
+    near = f"INTERVAL {LONE_HOURS} HOUR"
+    store.con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE _lone AS
+        WITH n AS (SELECT station_id, valid_time, variable, value, CASE variable {limits} END AS most,
+                          value - lag(value) OVER w AS before, value - lead(value) OVER w AS after,
+                          valid_time - lag(valid_time) OVER w AS gap, lead(valid_time) OVER w - valid_time AS next_gap
+                   FROM obs WHERE qc = 0 AND variable IN ({", ".join(map(_lit, LONE))})
+                   WINDOW w AS (PARTITION BY station_id, variable ORDER BY valid_time)),
+             m AS (SELECT *, median(value) OVER month AS usual, count(*) OVER month AS reports,
+                          avg((abs(before) > most)::INT) FILTER (gap <= {near}) OVER month AS erratic,
+                          count(*) FILTER (gap <= {near} AND abs(before) > most) OVER month AS jumps
+                   FROM n WINDOW month AS (PARTITION BY station_id, variable, date_trunc('month', valid_time))),
+             bad AS (SELECT * FROM m WHERE (gap <= {near} AND next_gap <= {near} AND before * after > 0
+                                            AND least(abs(before), abs(after)) > most)
+                     OR (variable IN {PRESSURE} AND (reports < {FEW} OR abs(value - usual) > {FAR} OR (erratic >= {ERRATIC} AND jumps >= {JUMPS}))))
+        SELECT station_id, valid_time, unnest(CASE WHEN variable = 'ws10' THEN {list(WIND)} ELSE [variable] END)
+               AS variable FROM bad""")
 
 
 def _database(out: Path, first: str, last: str) -> None:

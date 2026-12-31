@@ -76,6 +76,42 @@ def test_a_renewed_month_replaces_its_rows_and_never_the_users(store, stations, 
         assert mine.con.execute("SELECT min(t_height_m) FROM stations").fetchone()[0] == 1.5
 
 
+def test_a_value_standing_alone_is_not_released(store, stations, tmp_path):
+    store.upsert_stations(stations)
+    hours = pd.date_range("2026-11-05", periods=6, freq="3h")
+    for var, seen in {"msl": [1012, 883, 1013, 1012, 1012, 1013], "ws10": [3, 28, 2, 3, 3, 3], "u10": [0, 28, 0, 0, 0, 0], "v10": [3, 0, 2, 3, 3, 3],
+                      "t2m": [10, 21, 10, 10, 10, 10], "td2m": [0, 20, 20, 20, 20, 20]}.items():
+        store.upsert_obs(pd.DataFrame({"station_id": "GHCNH:A", "valid_time": hours, "variable": var,
+                                       "value": np.array(seen, float), "source": "x"}))
+    # the same jump with no report near it cannot be judged, and stays
+    store.upsert_obs(pd.DataFrame({"station_id": "GHCNH:B", "valid_time": hours[0] + pd.to_timedelta([0, 6, 12, 18, 24], unit="h"),
+                                   "variable": "msl", "value": [1012.0, 960, 1012, 1012, 1012], "source": "x"}))
+    store.upsert_obs(obs(ids=("GHCNH:C",), value=883.1, source="x").assign(variable="msl"))  # nothing to judge it by
+    lite.release(store, tmp_path)
+    with ObsStore.memory() as s:
+        lite.pull(s, root=str(tmp_path), progress=lambda _: None)
+        kept = s.con.execute("SELECT variable, count(*) FROM obs WHERE station_id = 'GHCNH:A' GROUP BY 1").fetchall()
+        assert dict(kept) == {"msl": 5, "ws10": 5, "u10": 5, "v10": 5, "t2m": 6, "td2m": 6}
+        assert s.con.execute("SELECT count(*) FROM obs WHERE station_id = 'GHCNH:B'").fetchone()[0] == 5
+        assert "GHCNH:C" not in {k[0] for k in values(s)}
+
+
+def test_erratic_pressure_goes_by_the_month_and_far_ones_singly(store, stations, tmp_path):
+    store.upsert_stations(stations)
+    hours = pd.date_range("2026-11-01", periods=300, freq="3h")
+    steady = 1010 + 8 * np.sin(np.arange(300) / 10)
+    noisy = np.where((np.arange(300) % 30 < 2) & (hours.month == 11), steady - 40, steady)
+    far = pd.DataFrame({"station_id": "GHCNH:C", "valid_time": hours[::4], "variable": "msl", "value": steady[::4]})
+    far.loc[5, "value"] = 883.0
+    store.upsert_obs(pd.concat([far, *(pd.DataFrame({"station_id": s, "valid_time": hours, "variable": "sp", "value": v})
+                                       for s, v in (("GHCNH:A", steady), ("GHCNH:B", noisy)))]).assign(source="x"))
+    lite.release(store, tmp_path)
+    with ObsStore.memory() as s:
+        lite.pull(s, root=str(tmp_path), progress=lambda _: None)
+        kept = dict(s.con.execute("SELECT station_id, count(*) FROM obs GROUP BY 1").fetchall())
+    assert kept == {"GHCNH:A": 300, "GHCNH:B": (hours.month == 12).sum(), "GHCNH:C": 74}
+
+
 def test_a_month_with_too_few_stations_is_not_released(store, stations, tmp_path):
     store.upsert_stations(stations)
     store.upsert_obs(obs())
