@@ -105,7 +105,7 @@ Decisions and why:
 |---|---|---|
 | 1 `upstream` | provider's own QC (GHCNh letter codes a-z, legacy 2/3/6/7) | surface |
 | 2 `range` | physical limits from `variables` | all |
-| 4 `spike` | departs from both hourly neighbours in the same direction beyond a per-variable limit; a large 24 h gauge total above the sum of the station's totals 12 h before and after | surface |
+| 4 `spike` | departs from both hourly neighbours in the same direction beyond a per-variable limit (a fall of pressure is excused where two reports within an hour give a gale); a large 24 h gauge total above the sum of the station's totals 12 h before and after | surface |
 | 8 `stuck` | identical value for longer than plausible | surface |
 | 16 `inconsistent` | dew point above temperature; a reported 24 h gauge total unlike the sum of the same hours' amounts, or a large one through hours the station's weather reports show as dry | surface |
 | 32 `vertical` | layer thickness disagrees with the hypsometric thickness; isolates the bad level | radiosonde |

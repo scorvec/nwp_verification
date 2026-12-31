@@ -112,6 +112,39 @@ def test_erratic_pressure_goes_by_the_month_and_far_ones_singly(store, stations,
     assert kept == {"GHCNH:A": 300, "GHCNH:B": (hours.month == 12).sum(), "GHCNH:C": 74}
 
 
+@pytest.mark.parametrize("wind, stays", [(35.0, True), (5.0, False)])
+def test_the_eye_of_a_storm_stays_where_the_wind_vouches_for_it(store, stations, tmp_path, wind, stays):
+    store.upsert_stations(stations)
+    hours = pd.date_range("2026-11-05", periods=9, freq="3h")
+    eye = np.array([1008, 1003, 990, 960, 902, 962, 991, 1004, 1009.0])
+    for var, seen in {"msl": eye, "sp": eye - 2, "ws10": np.where(np.isin(np.arange(9), range(1, 8)), wind, 4.0)}.items():
+        store.upsert_obs(pd.DataFrame({"station_id": "GHCNH:A", "valid_time": hours, "variable": var, "value": seen, "source": "x"}))
+    high = pd.DataFrame({"station_id": "GHCNH:B", "valid_time": hours, "variable": "msl", "value": 1079.5, "source": "x"})
+    store.upsert_obs(high)
+    lite.release(store, tmp_path)
+    with ObsStore.memory() as s:
+        lite.pull(s, root=str(tmp_path), progress=lambda _: None)
+        kept = s.con.execute("SELECT station_id, variable, min(value) FROM obs WHERE variable <> 'ws10' GROUP BY 1, 2").fetchall()
+    lowest = {(a, b): v for a, b, v in kept}
+    assert (lowest.get(("GHCNH:A", "msl")), lowest.get(("GHCNH:A", "sp"))) == ((902.0, 900.0) if stays else (None, None))
+    assert lowest["GHCNH:B", "msl"] == 1079.5
+
+
+@pytest.mark.parametrize("wind, stays", [(35.0, True), (1.0, False), (None, True)])
+def test_a_far_low_pressure_goes_only_where_the_wind_is_calm(store, stations, tmp_path, wind, stays):
+    store.upsert_stations(stations)
+    hours = pd.date_range("2026-11-05", periods=8, freq="6h")  # too far apart to judge by the reports either side
+    seen = [1010.0, 1011, 1009, 910, 1010, 1011, 1012, 1010]
+    if wind is not None:
+        near = hours[3] + pd.to_timedelta([-1, 0, 1], unit="h")
+        store.upsert_obs(pd.DataFrame({"station_id": "GHCNH:A", "valid_time": near, "variable": "ws10", "value": wind, "source": "x"}))
+    store.upsert_obs(pd.DataFrame({"station_id": "GHCNH:A", "valid_time": hours, "variable": "msl", "value": seen, "source": "x"}))
+    lite.release(store, tmp_path)
+    with ObsStore.memory() as s:
+        lite.pull(s, root=str(tmp_path), progress=lambda _: None)
+        assert s.con.execute("SELECT min(value) FROM obs WHERE variable = 'msl'").fetchone()[0] == (910 if stays else 1009)
+
+
 def test_a_month_with_too_few_stations_is_not_released(store, stations, tmp_path):
     store.upsert_stations(stations)
     store.upsert_obs(obs())

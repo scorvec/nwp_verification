@@ -38,6 +38,9 @@ FLAGS = {
 
 # Largest plausible one-hour departure of a value from both of its neighbours.
 SPIKE_LIMIT = {"t2m": 8.0, "td2m": 10.0, "msl": 6.0, "sp": 6.0, "u10": 25.0, "v10": 25.0, "ws10": 25.0}
+# Pressure may fall and rise again within the hour under the eye of a storm: winds of GALE m/s in two of the station's
+# reports within an hour of it excuse the fall (one may itself be false).
+PRESSURE, GALE = ("msl", "sp"), 17.0
 # Hours a value may repeat exactly before the sensor is presumed stuck.
 STUCK_HOURS = {"t2m": 12, "td2m": 18, "msl": 12, "sp": 12}
 # Gauge totals from this many mm up are checked against the station's other reports.
@@ -54,8 +57,11 @@ def range_check(df: pd.DataFrame) -> pd.Series:
 
 
 def spike_check(df: pd.DataFrame) -> pd.Series:
-    """A value that departs from BOTH hourly neighbours, in opposite-sign agreement, by more than the limit."""
+    """A value that departs from BOTH hourly neighbours, in opposite-sign agreement, by more than the limit.
+
+    A fall of pressure is excused in a gale (PRESSURE, GALE)."""
     out = pd.Series(0, index=df.index, dtype="uint16")
+    gales = df.loc[(df["variable"] == "ws10") & (df["value"] >= GALE), ["station_id", "valid_time"]]
     for var, lim in SPIKE_LIMIT.items():
         sub = df[df["variable"] == var].sort_values(["station_id", "valid_time"])
         if sub.empty:
@@ -67,7 +73,20 @@ def spike_check(df: pd.DataFrame) -> pd.Series:
             (next_t - sub["valid_time"]) <= pd.Timedelta("1h"))
         d1, d2 = sub["value"] - prev_v, sub["value"] - next_v
         bad = hourly & (d1.abs() > lim) & (d2.abs() > lim) & (np.sign(d1) == np.sign(d2))
+        if var in PRESSURE and bad.any() and len(gales):
+            bad &= ~((d1 < 0) & (_count_near(sub, gales, pd.Timedelta("1h")) >= 2))
         out.loc[sub.index[bad.to_numpy()]] = SPIKE
+    return out
+
+
+def _count_near(rows: pd.DataFrame, events: pd.DataFrame, reach: pd.Timedelta) -> pd.Series:
+    """How many of ``events`` each of ``rows`` has at its station within ``reach`` of its time."""
+    times = {station: np.sort(t.to_numpy()) for station, t in events.groupby("station_id")["valid_time"]}
+    out = pd.Series(0, index=rows.index)
+    for station, at in rows.groupby("station_id")["valid_time"]:
+        if station in times:
+            out.loc[at.index] = (np.searchsorted(times[station], (at + reach).to_numpy(), "right")
+                                 - np.searchsorted(times[station], (at - reach).to_numpy(), "left"))
     return out
 
 

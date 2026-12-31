@@ -98,3 +98,16 @@ def test_flags_have_unique_bits():
     bits = list(qc.FLAGS)
     assert all(b & (b - 1) == 0 for b in bits) and len(set(bits)) == len(bits)
     assert np.uint16(sum(bits)) == sum(bits)
+
+
+def test_a_pressure_dip_in_a_gale_is_no_spike():
+    eye = [990.0, 975, 940, 973, 989]
+    calm = pd.concat([series("msl", eye), series("ws10", [5.0] * 5)], ignore_index=True)
+    storm = pd.concat([series("msl", eye), series("ws10", [20.0, 38, 22, 36, 21])], ignore_index=True)
+    elsewhere = pd.concat([series("msl", eye), series("ws10", [45.0] * 5, station="GHCNH:B")], ignore_index=True)
+    one_gale = pd.concat([series("msl", eye), series("ws10", [5.0, 5, 20, 5, 5])], ignore_index=True)
+    rise = pd.concat([series("msl", [990.0, 995, 1040, 996, 991]), series("ws10", [20.0] * 5)], ignore_index=True)
+    assert qc.spike_check(one_gale).tolist()[2] == qc.spike_check(rise).tolist()[2] == qc.SPIKE
+    assert qc.spike_check(calm).tolist()[2] == qc.SPIKE
+    assert qc.spike_check(storm).sum() == 0
+    assert qc.spike_check(elsewhere).tolist()[2] == qc.SPIKE

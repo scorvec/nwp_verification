@@ -20,9 +20,10 @@ rank stations: choosing those a model agrees with would flatter every model scor
 ``pull`` reads the index and adds the months asked for to a database. Only values that passed every check are in them,
 less those that stand alone: further than LONE from both the report before and the one after, each within LONE_HOURS, on
 the same side of them (a wrong digit, knots read as m/s). A real squall between two calm hours can go with them.
-Pressures further than FAR from the station's median of the month go too, or with fewer than FEW to judge by, and a station's pressures of a month
-altogether where ERRATIC of the steps between reports, and JUMPS of them at least, exceed LONE: some stations'
-pressure is noise.
+Pressure goes too outside MSL_RANGE at sea level, further than FAR from the station's median of the month (below it only
+where the station's wind shows no storm), or with fewer than FEW reports in the month to judge by; and a station's
+pressures of a month altogether where ERRATIC of the steps between reports, and JUMPS of them at least, exceed LONE: some stations' pressure is noise.
+A fall of pressure is excused where two reports within LONE_HOURS give a gale (qc.GALE), so the eye of a storm stays.
 Their ``source`` starts with ``lite:``, so a later version of a month replaces the earlier one, and an observation the
 user ingested directly is never touched. ``build`` makes the same rows from NOAA's archives. The months written last are
 also there as one DuckDB file, for use with SQL alone.
@@ -42,6 +43,7 @@ import duckdb
 import numpy as np
 import pandas as pd
 
+from mverify.db import qc
 from mverify.db.store import OBS_COLUMNS, STATION_COLUMNS, ObsStore, ValidationError, _lit
 from mverify.ingest import http
 
@@ -60,7 +62,7 @@ GROSS = {"t2m": 4.0, "td2m": 5.0, "ws10": 4.0, "msl": 2.5, "z500": 20.0, "z100":
 WORST = 2.5
 LONE = {"t2m": 12.0, "td2m": 15.0, "msl": 8.0, "sp": 8.0, "ws10": 15.0}
 LONE_HOURS = 3
-PRESSURE, FAR = ("msl", "sp"), 90.0  # hPa
+MSL_RANGE, FAR = (900.0, 1080.0), 90.0  # hPa
 ERRATIC, JUMPS, FEW = 0.02, 5, 5
 WIND = ("u10", "v10", "ws10")  # one report: they go together
 
@@ -206,23 +208,31 @@ def release(store: ObsStore, out: str | Path, earlier: dict | None = None, least
 
 
 def _find_lone(store: ObsStore) -> None:
-    """The clean surface values the lite database leaves out (LONE, FAR, ERRATIC), as the temporary table _lone."""
+    """The clean surface values the lite database leaves out (LONE, MSL_RANGE, FAR, ERRATIC), as the temporary table _lone."""
     limits = " ".join(f"WHEN {_lit(v)} THEN {x}" for v, x in LONE.items())
     near = f"INTERVAL {LONE_HOURS} HOUR"
     store.con.execute(f"""
         CREATE OR REPLACE TEMP TABLE _lone AS
         WITH n AS (SELECT station_id, valid_time, variable, value, CASE variable {limits} END AS most,
                           value - lag(value) OVER w AS before, value - lead(value) OVER w AS after,
-                          valid_time - lag(valid_time) OVER w AS gap, lead(valid_time) OVER w - valid_time AS next_gap
+                          valid_time - lag(valid_time) OVER w AS gap, lead(valid_time) OVER w - valid_time AS next_gap,
+                          count(*) FILTER (variable = 'ws10') OVER around AS winds,
+                          count(*) FILTER (variable = 'ws10' AND value >= {qc.GALE}) OVER around AS gales,
+                          variable IN {qc.PRESSURE} AND gales >= 2 AS storm
                    FROM obs WHERE qc = 0 AND variable IN ({", ".join(map(_lit, LONE))})
-                   WINDOW w AS (PARTITION BY station_id, variable ORDER BY valid_time)),
+                   WINDOW w AS (PARTITION BY station_id, variable ORDER BY valid_time),
+                          around AS (PARTITION BY station_id ORDER BY valid_time
+                                     RANGE BETWEEN {near} PRECEDING AND {near} FOLLOWING)),
              m AS (SELECT *, median(value) OVER month AS usual, count(*) OVER month AS reports,
-                          avg((abs(before) > most)::INT) FILTER (gap <= {near}) OVER month AS erratic,
-                          count(*) FILTER (gap <= {near} AND abs(before) > most) OVER month AS jumps
+                          avg((abs(before) > most AND NOT storm)::INT) FILTER (gap <= {near}) OVER month AS erratic,
+                          count(*) FILTER (gap <= {near} AND abs(before) > most AND NOT storm) OVER month AS jumps
                    FROM n WINDOW month AS (PARTITION BY station_id, variable, date_trunc('month', valid_time))),
-             bad AS (SELECT * FROM m WHERE (gap <= {near} AND next_gap <= {near} AND before * after > 0
+             bad AS (SELECT * FROM m WHERE (gap <= {near} AND next_gap <= {near} AND before * after > 0 AND NOT (storm AND before < 0)
                                             AND least(abs(before), abs(after)) > most)
-                     OR (variable IN {PRESSURE} AND (reports < {FEW} OR abs(value - usual) > {FAR} OR (erratic >= {ERRATIC} AND jumps >= {JUMPS}))))
+                     OR (variable = 'msl' AND value NOT BETWEEN {MSL_RANGE[0]} AND {MSL_RANGE[1]})
+                     OR (variable IN {qc.PRESSURE}
+                         AND (value - usual > {FAR} OR (usual - value > {FAR} AND gales < least(2, winds))))
+                     OR (variable IN {qc.PRESSURE} AND (reports < {FEW} OR (erratic >= {ERRATIC} AND jumps >= {JUMPS}))))
         SELECT station_id, valid_time, unnest(CASE WHEN variable = 'ws10' THEN {list(WIND)} ELSE [variable] END)
                AS variable FROM bad""")
 
