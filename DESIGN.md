@@ -1,6 +1,6 @@
 # mverify design
 
-Working name: `mverify` (to be settled with the repository name).
+Describes version 0.1.0.dev0.
 
 ## Goal
 
@@ -95,7 +95,8 @@ Decisions and why:
 | Surface (`GHCNH`) | NOAA GHCNh on AWS (`noaa-ghcnh-pds`), NCEI's successor to ISD | ~15k active stations, METAR + SYNOP + others merged, updated daily (≈3-day lag) | implemented |
 | Upper air (`RAOB`) | the scorvec.com sounding mirror (`skewt-data` branch: WIS2 BUFR, IEM, ECCC, TAC, IGRA) | ~700 stations, rolling recent window, 00/12Z plus intermediate | implemented |
 | Upper air archive | IGRA2 (NCEI): this year's files (`data-y2d`, updated daily) or each station's whole record (`data-por`) | ~2,800 stations, 1900s to present, ~800 reporting | implemented (`ingest/igra.py`); writes the same rows as the mirror, so either fills the other's gaps |
-| Precipitation | Stage IV, MRMS QPE (AWS), CCPA, IMERG | gridded | planned (section 4) |
+| Precipitation | Stage IV, GPCP V3.3, IMERG Late | gridded | implemented (section 4) |
+| Precipitation, more analyses | MRMS QPE (AWS), CCPA | gridded | planned |
 | Surface, real time | METAR/SYNOP (IEM, WIS2) for the 3-day GHCNh lag | | planned |
 | Daily max/min/precip | GHCN-Daily (AWS) | ~100k stations | planned |
 
@@ -146,11 +147,24 @@ holds code only.
 `mverify.lite` publishes a small, choice part of all this as release assets: one Parquet file a month for 934 surface
 stations and 433 radiosonde sites, with an index of SHA-256 sums. Release assets rather than the partitioned
 snapshot, because a plain web address cannot be listed, which a query over `obs/*/*/*` needs. The nightly workflow
-(`lite.yml`) builds the last two months from the archives, audits them and renews those files; it keeps no state.
+(`lite.yml`) builds the last two months from the archives, audits them and renews those files; it keeps no state. The same
+months are published as one DuckDB file, `lite.duckdb`, for use with SQL alone.
+
+It holds only values that passed every check, and leaves out more than scoring does, since its users may not look at
+the flags:
+
+* a value far from both the report before and the one after, each within 3 hours, on the same side of them (12 °C for
+  temperature, 15 °C for dew point, 15 m/s for wind, 8 hPa for pressure);
+* sea-level pressure outside 900-1080 hPa, and pressure more than 90 hPa from the station's median of the month or with fewer
+  than 5 reports in the month to judge by;
+* all of a station's pressures in a month where 2 % of the steps between reports, and at least 5, exceed 8 hPa.
+
+A fall of pressure is kept where two reports within 3 hours give a gale (17 m/s), so the eye of a storm stays.
 
 ### Keeping it current
 
-A scheduled GitHub Actions workflow in the package repository:
+The lite database renews itself every night (above). For the full snapshot, not yet automated, the plan is a scheduled
+workflow that:
 
 1. restores the build database from the previous snapshot,
 2. runs `mverify db ghcnh --year <this year>` and `mverify db soundings` (both skip unchanged
@@ -204,8 +218,7 @@ to two decimals at every lead.
   the run-to-run differences (Geer 2016), since runs a day apart share their weather. The
   p values go into the scorecard JSON as `p`, so a page can colour only differences that
   hold up.
-* **Planned**: anomaly correlation against station climatologies (the `skewt-climo` medians
-  your AIFS page already uses), diurnal-cycle and per-station bias maps.
+* **Planned**: anomaly correlation against station climatologies, diurnal-cycle and per-station bias maps.
 
 ### Making observations and the model comparable
 
@@ -250,7 +263,7 @@ so scores can be stratified by any of them.
   Winds from an anemometer not at 10 m are brought to 10 m with the neutral log profile
   u(10)/u(h) = ln(10/z0)/ln(h/z0), with z0 from the model's roughness field when the files carry
   it, else 0.03 m (WMO open-terrain reference). No automatic source of sensor heights is
-  reachable (OSCAR/Surface is blocked here), so heights are loaded from a CSV with
+  used, so heights are loaded from a CSV with
   `mverify db sensors FILE` (columns: `station_id`, `wmo` or `icao`, plus `t_height_m` and/or
   `wind_height_m`); unknown heights are assumed standard.
 * **Observation error**. `sigma_o` per variable (instrument plus representativeness error;
@@ -274,6 +287,21 @@ Brown (1978), the calm fraction (below 0.5 m/s, METAR's whole knots) and a maxim
 Weibull shape k and scale c for the rest; and how often 5, 10 and 15 m/s are exceeded. Each run's
 values are binned at 0.05 m/s; a bootstrap over whole runs, model and observations paired, gives
 95 % intervals for every model-minus-observed quantile, k and c, and for the exceedance ratio.
+
+### Area means (`area.py`)
+
+Stations and balloons crowd a few countries, so a plain mean over them is a mean over Europe and the United States.
+`area_mean` gives each cell of a regular mesh its own area, shared among the observations in it: a lone island sounding
+stands for its whole cell, one of thirty over Germany for a thirtieth of it. Empty cells do not count, so the mean is over the
+area observed. It is a building block for the user's own scores; the station scores of `mverify score` are plain means.
+
+### Precipitation type (`present_weather.py`)
+
+An hourly report says what falls some minutes before the hour a forecast is for. `read` takes a METAR or SPECI apart, and
+`falling` says what fell at a given time from all the reports around it: the last report before it, the beginnings and ends
+that later remarks give to the minute, and the ice accretion groups where the station could not tell the type. Where the
+reports do not settle it the answer is `WINTRY` or unknown, never a guess, and a station whose sensor is out is unknown, not
+dry. Also a building block: no score uses it yet.
 
 ### Lead times and scale
 
@@ -377,10 +405,9 @@ same cells.
   into one series, because a satellite-only estimate and a gauge-adjusted one differ in bias and
   a splice would show up as a jump in the scores.
 * **Checking the providers.** The `analyses` workflow fetches one window of each product weekly
-  and on changes to `precip/`, and fails when a file no longer reads as a plausible field. GPCP
+  and on pull requests that change `precip/`, and fails when a file no longer reads as a plausible field. GPCP
   and IMERG need `EARTHDATA_USERNAME` / `EARTHDATA_PASSWORD` as repository secrets; without them
-  those two are skipped. Their readers follow the documented file layouts and are unit-tested on
-  synthetic files, but have not yet read a real file (this build machine has no Earthdata login).
+  those two are skipped. On 28 December 2026 all three read as plausible fields.
 
 ## 5. Feeding scorvec.com
 
@@ -403,13 +430,13 @@ consumer, like it is of `quantmet`. The page is `verification.html` on the site.
 
 * Typed, documented modules with one responsibility each; no hidden global state (the
   database path resolves from an argument, `$MVERIFY_DB`, then a default).
-* Tests (`pytest`, 63 so far) cover schema creation and versioning, every validation rule,
+* Tests (`pytest`, 191 of them) cover schema creation and versioning, every validation rule,
   atomicity, replace semantics, the integrity audit, snapshot round trip, each QC check, GHCNh
   and radiosonde parsing, every format path including real GRIB written with ecCodes,
   interpolation exactness, scores with known answers, and the CLI end to end. A perfect model
   must score exactly zero; a model warmed by 1.5 K must score a bias of exactly 1.5 K from both
   netCDF and Zarr.
-* `ruff` clean; CI should run lint, tests, and a small real-data smoke test.
+* `ruff` clean. CI runs lint and the tests on Python 3.11 to 3.13 at every push.
 
 ## Repository layout
 
@@ -420,17 +447,28 @@ src/mverify/
   db/migrations.py    upgrades of older databases to the current schema
   db/store.py         ObsStore: validated, atomic writes; queries; integrity audit; snapshots
   db/qc.py            quality-control checks and flag definitions
+  db/lite_stations.csv  the stations of the lite database
+  lite.py             the lite database: choosing its stations, building, releasing, pulling
   ingest/ghcnh.py     GHCNh hourly surface observations
   ingest/soundings.py radiosonde mandatory levels
   ingest/igra.py      IGRA2 radiosonde archive, reduced the same way
+  ingest/http.py      downloads with retries, shared by the ingesters
   io/open.py          format detection and normalisation of model output
+  coarsen.py          every model averaged onto one grid
   interp.py           grid-to-point interpolation
   match.py            forecast/observation pairing
   scores.py           verification scores
+  significance.py     paired tests between models, false discovery rate
+  distribution.py     forecast and observed distributions (quantiles, Weibull, exceedance)
+  ensemble.py         ensemble pairs reduced to one row per case
+  area.py             area means of scattered observations
+  present_weather.py  what was falling at an airport, from METAR and SPECI reports
   report.py           scorecard JSON and tables
   precip/             precipitation analyses, model totals, regridding and grid scores
   verify.py           one-call API
   cli.py              command line
 tests/                pytest suite (tests/data: the v1 schema, for the migration test)
-examples/             helper scripts (GFS subset download)
+examples/             helper scripts (GFS subset download) and a sample scorecard
+web/                  a page that draws a scorecard
+.github/workflows/    ci, the nightly lite database, the weekly check of the precipitation providers
 ```

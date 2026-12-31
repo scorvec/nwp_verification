@@ -4,13 +4,15 @@ Verify weather model output against quality-controlled observations. Point it at
 or Zarr): it recognises the variables, units, times, grid and ensemble members, interpolates each field to the
 stations that observed at its valid time, and scores it.
 
-**Status: prototype.** Architecture and plan: [DESIGN.md](DESIGN.md).
+**Version 0.1.0.dev0**, a prototype: commands and columns may still change. Architecture and plan: [DESIGN.md](DESIGN.md).
 
 ## Install
 
 ```bash
 pip install "mverify[all] @ git+https://github.com/scorvec/nwp_verification"
 ```
+
+Python 3.11 or later. mverify is not on PyPI; to stay on one version, add `@` and a commit to the address.
 
 ## Use
 
