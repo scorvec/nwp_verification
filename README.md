@@ -43,7 +43,8 @@ result.scorecard()    # the JSON that --out writes
 `mverify db pull` downloads the best observed places of the world: 934 surface stations and 433 radiosonde sites,
 chosen from about 9,600 and 780. Each surface station gave clean temperature, dew point and wind at 90 % of the hours in at
 least nine of eleven sample periods of a year, has no gross error, and is the best of its 2 degree box, so the
-crowded networks of Europe and North America do not swamp the rest. Only values that passed every check are in it.
+crowded networks of Europe and North America do not swamp the rest. Only values that passed every check are in it,
+less single values far from the reports on both sides of them and station pressures too noisy to use.
 How they were chosen, and the list: [lite.py](src/mverify/lite.py), [lite_stations.csv](src/mverify/db/lite_stations.csv).
 
 Whatever you add with the commands below stays yours: pulling again renews the lite rows and never replaces an
